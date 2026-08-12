@@ -74,6 +74,9 @@ _envs = {
     "SpotFlatTerrainJoystick": functools.partial(
         spot_joystick.Joystick, task="flat_terrain"
     ),
+    "SpotArmFlatTerrainJoystick": functools.partial(
+        spot_joystick.Joystick, task="arm_flat_terrain"
+    ),
     "SpotGetup": spot_getup.Getup,
     "SpotJoystickGaitTracking": (
         spot_joystick_gait_tracking.JoystickGaitTracking
@@ -106,6 +109,7 @@ _cfgs = {
     "H1JoystickGaitTracking": h1_joystick_gait_tracking.default_config,
     "Op3Joystick": op3_joystick.default_config,
     "SpotFlatTerrainJoystick": spot_joystick.default_config,
+    "SpotArmFlatTerrainJoystick": spot_joystick.default_config,
     "SpotGetup": spot_getup.default_config,
     "SpotJoystickGaitTracking": spot_joystick_gait_tracking.default_config,
     "T1JoystickFlatTerrain": t1_joystick.default_config,

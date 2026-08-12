@@ -16,8 +16,12 @@
 """Train a PPO agent using RSL-RL for the specified environment."""
 
 from datetime import datetime
+from importlib import metadata
 import json
 import os
+from pathlib import Path
+import subprocess
+import sys
 
 from absl import app
 from absl import flags
@@ -26,10 +30,10 @@ import jax
 import mediapy as media
 from ml_collections import config_dict
 import mujoco
-from rsl_rl.runners import OnPolicyRunner
 import torch
 import warp as wp
 
+from learning.checkpoint_sync import SyncingOnPolicyRunner
 from mujoco_playground import registry
 from mujoco_playground import wrapper_torch
 import mujoco_playground
@@ -93,6 +97,31 @@ _WP_KERNEL_CACHE_DIR = flags.DEFINE_string(
     "/tmp/wp_kernel_cache_playground",
     "Path to the WP kernel cache directory.",
 )
+_LOG_ROOT = flags.DEFINE_string(
+    "log_root",
+    "~/mujoco_playground_runs",
+    "Local root directory for training runs.",
+)
+_SYNC_ROOT = flags.DEFINE_string(
+    "sync_root",
+    None,
+    "Optional persistent root where checkpoints and metadata are mirrored.",
+)
+_RUN_NAME = flags.DEFINE_string(
+    "run_name",
+    None,
+    "Stable run directory name. Defaults to an environment/timestamp name.",
+)
+_MAX_ITERATIONS = flags.DEFINE_integer(
+    "max_iterations",
+    None,
+    "Number of additional PPO iterations. Uses the preset when omitted.",
+)
+_SAVE_INTERVAL = flags.DEFINE_integer(
+    "save_interval",
+    None,
+    "Checkpoint interval in PPO iterations. Uses the preset when omitted.",
+)
 
 
 def get_rl_config(env_name: str) -> config_dict.ConfigDict:
@@ -102,6 +131,26 @@ def get_rl_config(env_name: str) -> config_dict.ConfigDict:
     return locomotion_params.rsl_rl_config(env_name)
   else:
     raise ValueError(f"No RL config for {env_name}")
+
+
+def _git_commit() -> str | None:
+  try:
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+  except (OSError, subprocess.CalledProcessError):
+    return None
+  return result.stdout.strip()
+
+
+def _package_version(package_name: str) -> str | None:
+  try:
+    return metadata.version(package_name)
+  except metadata.PackageNotFoundError:
+    return None
 
 
 def main(argv):
@@ -136,13 +185,17 @@ def main(argv):
   # Generate unique experiment name
   now = datetime.now()
   timestamp = now.strftime("%Y%m%d-%H%M%S")
-  exp_name = f"{_ENV_NAME.value}-{timestamp}"
-  if _SUFFIX.value is not None:
+  exp_name = _RUN_NAME.value or f"{_ENV_NAME.value}-{timestamp}"
+  if _SUFFIX.value is not None and _RUN_NAME.value is None:
     exp_name += f"-{_SUFFIX.value}"
   print(f"Experiment name: {exp_name}")
+  if Path(exp_name).name != exp_name:
+    raise ValueError("run_name must be a directory name without path separators")
 
-  # Logging directory
-  logdir = os.path.abspath(os.path.join("/tmp/rslrl-training-logs/", exp_name))
+  # Keep high-frequency writes on local storage.  A persistent mirror can be
+  # configured separately for Colab/Drive and is updated after each save.
+  log_root = os.path.abspath(os.path.expanduser(_LOG_ROOT.value))
+  logdir = os.path.abspath(os.path.join(log_root, exp_name))
   os.makedirs(logdir, exist_ok=True)
   print(f"Logs are being stored in: {logdir}")
 
@@ -189,6 +242,9 @@ def main(argv):
       device_rank=device_rank,
   )
 
+  # RSL-RL 3.3 reads the environment configuration from the vector wrapper.
+  brax_env.cfg = env_cfg.to_dict()
+
   # Build RSL-RL config
   train_cfg = get_rl_config(_ENV_NAME.value)
 
@@ -204,14 +260,63 @@ def main(argv):
   train_cfg.resume = _LOAD_RUN_NAME.value is not None
   train_cfg.load_run = _LOAD_RUN_NAME.value if _LOAD_RUN_NAME.value else "-1"
   train_cfg.checkpoint = _CHECKPOINT_NUM.value
+  if _MAX_ITERATIONS.value is not None:
+    train_cfg.max_iterations = _MAX_ITERATIONS.value
+  if _SAVE_INTERVAL.value is not None:
+    train_cfg.save_interval = _SAVE_INTERVAL.value
 
   train_cfg_dict = train_cfg.to_dict()
-  runner = OnPolicyRunner(brax_env, train_cfg_dict, logdir, device=device)
+  sync_run_dir = None
+  if _SYNC_ROOT.value is not None:
+    sync_root = Path(_SYNC_ROOT.value).expanduser().resolve()
+    sync_run_dir = sync_root / exp_name
+  runner = SyncingOnPolicyRunner(
+      brax_env,
+      train_cfg_dict,
+      logdir,
+      device=device,
+      mirror_dir=sync_run_dir,
+  )
+
+  with open(
+      os.path.join(logdir, "training_config.json"), "w", encoding="utf-8"
+  ) as fp:
+    json.dump(train_cfg_dict, fp, indent=4)
+  run_metadata = {
+      "env_name": _ENV_NAME.value,
+      "run_name": exp_name,
+      "num_envs": num_envs,
+      "device": device,
+      "seed": _SEED.value,
+      "implementation": _IMPL.value,
+      "playground_commit": _git_commit(),
+      "python": sys.version,
+      "gpu": (
+          torch.cuda.get_device_name(device)
+          if "cuda" in device and torch.cuda.is_available()
+          else None
+      ),
+      "versions": {
+          package_name: _package_version(package_name)
+          for package_name in (
+              "jax",
+              "mujoco",
+              "playground",
+              "rsl-rl-lib",
+              "torch",
+          )
+      },
+  }
+  with open(
+      os.path.join(logdir, "run_metadata.json"), "w", encoding="utf-8"
+  ) as fp:
+    json.dump(run_metadata, fp, indent=4)
+  runner.sync()
 
   # If resume, load from checkpoint
   if train_cfg.resume:
     resume_path = wrapper_torch.get_load_path(
-        "/tmp/rslrl-training-logs/",
+        log_root,
         load_run=train_cfg.load_run,
         checkpoint=train_cfg.checkpoint,
     )
@@ -224,6 +329,7 @@ def main(argv):
         num_learning_iterations=train_cfg.max_iterations,
         init_at_random_ep_len=False,
     )
+    runner.sync()
     print("Done training.")
     return
 
@@ -279,7 +385,7 @@ def main(argv):
       width=640,
       scene_option=scene_option,
   )
-  media.write_video("rollout.mp4", frames, fps=fps)
+  media.write_video("rollout.mp4", frames, fps=fps, bps=4_000_000)
   print("Rollout video saved as 'rollout.mp4'.")
 
 

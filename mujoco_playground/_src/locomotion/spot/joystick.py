@@ -93,10 +93,12 @@ class Joystick(spot_base.SpotEnv):
       config: config_dict.ConfigDict = default_config(),
       config_overrides: Optional[Dict[str, Union[str, int, list[Any]]]] = None,
   ):
+    self._with_arm = task == "arm_flat_terrain"
     super().__init__(
         xml_path=consts.task_to_xml(task).as_posix(),
         config=config,
         config_overrides=config_overrides,
+        attach_arm=self._with_arm,
     )
     self._post_init()
     self._pert_func = (
@@ -107,9 +109,37 @@ class Joystick(spot_base.SpotEnv):
 
   def _post_init(self) -> None:
     self._init_q = jp.array(self._mj_model.keyframe("home").qpos)
-    self._default_pose = self._mj_model.keyframe("home").qpos[7:]
-    self._lowers = self._mj_model.actuator_ctrlrange[:, 0]
-    self._uppers = self._mj_model.actuator_ctrlrange[:, 1]
+    self._default_ctrl = jp.array(self._mj_model.keyframe("home").ctrl)
+    leg_qpos_ids = np.array([
+        self._mj_model.jnt_qposadr[self._mj_model.joint(name).id]
+        for name in consts.LEG_JOINTS
+    ])
+    leg_dof_ids = np.array([
+        self._mj_model.jnt_dofadr[self._mj_model.joint(name).id]
+        for name in consts.LEG_JOINTS
+    ])
+    leg_actuator_ids = np.array([
+        self._mj_model.actuator(name).id for name in consts.LEG_JOINTS
+    ])
+    self._leg_qpos_ids = jp.array(leg_qpos_ids)
+    self._leg_dof_ids = jp.array(leg_dof_ids)
+    self._leg_actuator_ids = jp.array(leg_actuator_ids)
+    self._default_pose = self._init_q[self._leg_qpos_ids]
+    self._lowers = jp.array(self._mj_model.actuator_ctrlrange[leg_actuator_ids, 0])
+    self._uppers = jp.array(self._mj_model.actuator_ctrlrange[leg_actuator_ids, 1])
+    if self._with_arm:
+      arm_joint_names = [
+          consts.ATTACHED_ARM_PREFIX + name for name in consts.ARM_JOINTS
+      ]
+      self._arm_qpos_ids = jp.array([
+          self._mj_model.jnt_qposadr[self._mj_model.joint(name).id]
+          for name in arm_joint_names
+      ])
+      self._arm_dof_ids = jp.array([
+          self._mj_model.jnt_dofadr[self._mj_model.joint(name).id]
+          for name in arm_joint_names
+      ])
+      self._arm_home = jp.array(consts.ARM_HOME)
 
     self._torso_body_id = self._mj_model.body(consts.ROOT_BODY).id
     self._torso_mass = self._mj_model.body_subtreemass[self._torso_body_id]
@@ -134,6 +164,11 @@ class Joystick(spot_base.SpotEnv):
 
     # Weights for the posture cost.
     self._weights = jp.array([1.0, 1.0, 1.0] * 4)
+
+  @property
+  def action_size(self) -> int:
+    """Return the 12 leg actions, excluding internally held arm joints."""
+    return len(consts.LEG_JOINTS)
 
   def reset(self, rng: jax.Array) -> mjx_env.State:
     data = mjx_env.make_data(
@@ -191,10 +226,12 @@ class Joystick(spot_base.SpotEnv):
         "rng": rng,
         "step": 0,
         "command": self.sample_command(cmd_rng),
-        "last_act": jp.zeros(self.mjx_model.nu),
-        "last_last_act": jp.zeros(self.mjx_model.nu),
-        "motor_targets": jp.zeros(self.mjx_model.nu),
-        "qpos_error_history": jp.zeros(self._config.history_len * 12),
+        "last_act": jp.zeros(self.action_size),
+        "last_last_act": jp.zeros(self.action_size),
+        "motor_targets": jp.zeros(self.action_size),
+        "qpos_error_history": jp.zeros(
+            self._config.history_len * self.action_size
+        ),
         "feet_air_time": jp.zeros(4),
         "last_contact": jp.zeros(4, dtype=bool),
         "swing_peak": jp.zeros(4),
@@ -228,9 +265,10 @@ class Joystick(spot_base.SpotEnv):
 
     motor_targets = self._default_pose + action * self._config.action_scale
     motor_targets = jp.clip(motor_targets, self._lowers, self._uppers)
-    data = mjx_env.step(
-        self.mjx_model, state.data, motor_targets, self.n_substeps
+    full_motor_targets = self._default_ctrl.at[self._leg_actuator_ids].set(
+        motor_targets
     )
+    data = self._physics_step(state.data, full_motor_targets)
     state.info["motor_targets"] = motor_targets
 
     contact = jp.array([
@@ -286,6 +324,28 @@ class Joystick(spot_base.SpotEnv):
     )  # pyrefly: ignore[missing-attribute]
     return state
 
+  def _physics_step(
+      self, data: mjx.Data, motor_targets: jax.Array
+  ) -> mjx.Data:
+    if not self._with_arm:
+      return mjx_env.step(
+          self.mjx_model, data, motor_targets, self.n_substeps
+      )
+
+    # The locomotion policy does not control the arm. Clamp it at every
+    # simulator substep to model an ideal low-level position hold without
+    # exposing seven additional actions to RSL-RL.
+    def single_step(data: mjx.Data, _) -> tuple[mjx.Data, None]:
+      data = data.replace(ctrl=motor_targets)
+      data = mjx.step(self.mjx_model, data)
+      data = data.replace(
+          qpos=data.qpos.at[self._arm_qpos_ids].set(self._arm_home),
+          qvel=data.qvel.at[self._arm_dof_ids].set(0.0),
+      )
+      return data, None
+
+    return jax.lax.scan(single_step, data, (), self.n_substeps)[0]
+
   def _get_termination(self, data: mjx.Data) -> jax.Array:
     fall_termination = self.get_gravity(data)[-1] < 0.85
     return jp.where(
@@ -316,7 +376,7 @@ class Joystick(spot_base.SpotEnv):
         * self._config.obs_noise.scales.gravity
     )
 
-    joint_angles = data.qpos[7:]  # (12,)
+    joint_angles = data.qpos[self._leg_qpos_ids]  # (12,)
     rng, noise_rng = jax.random.split(rng)
     noisy_joint_angles = (
         joint_angles
@@ -342,8 +402,8 @@ class Joystick(spot_base.SpotEnv):
     noisy_feet_pos = noisy_feet_pos.ravel()  # (12,)
 
     qpos_error_history = (
-        jp.roll(info["qpos_error_history"], 12)
-        .at[:12]
+        jp.roll(info["qpos_error_history"], self.action_size)
+        .at[: self.action_size]
         .set(noisy_joint_angles - info["motor_targets"])
     )
     info["qpos_error_history"] = qpos_error_history
@@ -370,8 +430,8 @@ class Joystick(spot_base.SpotEnv):
         self.get_global_angvel(data),
         joint_angles - self._default_pose,
         feet_pos,
-        data.qvel[6:],
-        data.actuator_force,
+        data.qvel[self._leg_dof_ids],
+        data.actuator_force[self._leg_actuator_ids],
         info["last_contact"],
         data.sensordata[self._foot_linvel_sensor_adr].ravel(),
         info["feet_air_time"],
@@ -406,11 +466,18 @@ class Joystick(spot_base.SpotEnv):
         "orientation": self._cost_orientation(
             self.get_gravity(data), data.qpos[2]
         ),
-        "posture": self._reward_posture(data.qpos[7:], info["command"]),
+        "posture": self._reward_posture(
+            data.qpos[self._leg_qpos_ids], info["command"]
+        ),
         "termination": self._cost_termination(done),
-        "torques": self._cost_torques(data.actuator_force),
+        "torques": self._cost_torques(
+            data.actuator_force[self._leg_actuator_ids]
+        ),
         "action_rate": self._cost_action_rate(action, info),
-        "energy": self._cost_energy(data.qvel[6:], data.actuator_force),
+        "energy": self._cost_energy(
+            data.qvel[self._leg_dof_ids],
+            data.actuator_force[self._leg_actuator_ids],
+        ),
         "feet_slip": self._cost_feet_slip(data, contact),
         "feet_clearance": self._cost_feet_clearance(data),
         "feet_height": self._cost_feet_height(

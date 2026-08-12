@@ -23,7 +23,7 @@ from mujoco_playground._src import wrapper
 
 try:
   wrapper_torch = importlib.import_module(
-      "mujoco_playground.rss2025._src.wrapper_torch"
+      "mujoco_playground._src.wrapper_torch"
   )
 except (ImportError, AttributeError):
   wrapper_torch = None

@@ -45,12 +45,11 @@ class SpotEnv(mjx_env.MjxEnv):
       xml_path: str,
       config: config_dict.ConfigDict,
       config_overrides: Optional[Dict[str, Union[str, int, list[Any]]]] = None,
+      attach_arm: bool = False,
   ) -> None:
     super().__init__(config, config_overrides)
     self._model_assets = get_assets()
-    self._mj_model = mujoco.MjModel.from_xml_string(
-        epath.Path(xml_path).read_text(), assets=self._model_assets
-    )
+    self._mj_model = self._load_model(xml_path, attach_arm)
     self._mj_model.opt.timestep = config.sim_dt
 
     # Modify PD gains.
@@ -71,6 +70,53 @@ class SpotEnv(mjx_env.MjxEnv):
         self._mj_model.sensor(f"{geom}_floor_found").id
         for geom in consts.FEET_GEOMS
     ]
+
+  def _load_model(self, xml_path: str, attach_arm: bool) -> mujoco.MjModel:
+    """Load the base model and optionally attach the Menagerie Spot arm."""
+    xml = epath.Path(xml_path).read_text()
+    if not attach_arm:
+      return mujoco.MjModel.from_xml_string(xml, assets=self._model_assets)
+
+    parent_spec = mujoco.MjSpec.from_string(
+        xml, include=self._model_assets, assets=self._model_assets
+    )
+    arm_xml_path = (
+        mjx_env.MENAGERIE_PATH / "boston_dynamics_spot" / "spot_arm.xml"
+    )
+    arm_spec = mujoco.MjSpec.from_string(
+        epath.Path(arm_xml_path).read_text(),
+        include=self._model_assets,
+        assets=self._model_assets,
+    )
+
+    # Only the arm subtree is attached. Align global options to avoid merging
+    # unrelated solver settings from the complete Menagerie robot model.
+    arm_spec.option.impratio = parent_spec.option.impratio
+    arm_spec.option.integrator = parent_spec.option.integrator
+    arm_spec.option.cone = parent_spec.option.cone
+    parent_spec.copy_during_attach = True
+    attachment_frame = parent_spec.body(consts.ROOT_BODY).add_frame()
+    attachment_frame.attach_body(
+        arm_spec.body("arm_link_sh0"), consts.ATTACHED_ARM_PREFIX, ""
+    )
+    model = parent_spec.compile()
+
+    home = model.keyframe("home")
+    for joint_name, target in zip(consts.ARM_JOINTS, consts.ARM_HOME):
+      attached_name = consts.ATTACHED_ARM_PREFIX + joint_name
+      joint_id = model.joint(attached_name).id
+      actuator_id = model.actuator(attached_name).id
+      home.qpos[model.jnt_qposadr[joint_id]] = target
+      home.ctrl[actuator_id] = target
+
+    # The feet-only task models contacts only at the feet. The attached arm
+    # keeps its complete mass and inertia but does not add mesh contacts.
+    for geom_id in range(model.ngeom):
+      body_name = model.body(model.geom_bodyid[geom_id]).name
+      if body_name.startswith(consts.ATTACHED_ARM_PREFIX):
+        model.geom_contype[geom_id] = 0
+        model.geom_conaffinity[geom_id] = 0
+    return model
 
   # Sensor readings.
 

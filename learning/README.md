@@ -40,4 +40,37 @@ python learning/train_rsl_rl.py --env_name LeapCubeReorient --play_only --load_r
 
 where `run_name` is the name of the run you want to load (will be printed in the console when the training run is started).
 
-Logs and checkpoints are saved in `logs` directory.
+By default, RSL-RL logs are stored under `~/mujoco_playground_runs`. The
+directory and session budget can be configured without editing the preset:
+
+```bash
+train-rsl-ppo \
+  --env_name=SpotArmFlatTerrainJoystick \
+  --run_name=SpotArmFlatTerrainJoystick-finetune-seed1 \
+  --log_root=/content/mujoco_playground_runs \
+  --sync_root=/content/drive/MyDrive/mujoco_playground_runs \
+  --max_iterations=1000 \
+  --save_interval=50
+```
+
+`sync_root` is optional. When provided, every completed model checkpoint plus
+the run configs and TensorBoard events are mirrored atomically to that root.
+This is intended for preemptible notebook runtimes; high-frequency training
+writes remain in `log_root`.
+
+Spot checkpoints can be evaluated numerically without constructing the
+GPU-only RSL-RL environment wrapper:
+
+```bash
+evaluate-rsl-ppo \
+  --env_name=SpotArmFlatTerrainJoystick \
+  --checkpoint=/path/to/model_3050.pt \
+  --output=evaluation.csv \
+  --episodes=5
+```
+
+The evaluator writes per-episode CSV metrics and a JSON summary. A persistent
+Colab workflow is available in
+[`notebooks/spot_rsl_rl_colab.ipynb`](notebooks/spot_rsl_rl_colab.ipynb). A
+beginner-friendly Italian walkthrough is available in
+[`notebooks/README.md`](notebooks/README.md).

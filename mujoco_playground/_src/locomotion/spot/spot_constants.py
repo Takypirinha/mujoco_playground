@@ -28,7 +28,37 @@ FULL_FLAT_TERRAIN_XML = ROOT_PATH / "xmls" / "scene_mjx_flat_terrain.xml"
 def task_to_xml(task_name: str) -> epath.Path:
   return {
       "flat_terrain": FEET_ONLY_FLAT_TERRAIN_XML,
+      "arm_flat_terrain": FEET_ONLY_FLAT_TERRAIN_XML,
   }[task_name]
+
+
+LEG_JOINTS = [
+    "fl_hx",
+    "fl_hy",
+    "fl_kn",
+    "fr_hx",
+    "fr_hy",
+    "fr_kn",
+    "hl_hx",
+    "hl_hy",
+    "hl_kn",
+    "hr_hx",
+    "hr_hy",
+    "hr_kn",
+]
+
+ARM_JOINTS = [
+    "arm_sh0",
+    "arm_sh1",
+    "arm_el0",
+    "arm_el1",
+    "arm_wr0",
+    "arm_wr1",
+    "arm_f1x",
+]
+
+ATTACHED_ARM_PREFIX = "attached_"
+ARM_HOME = [0.0, -3.14, 3.06, 0.0, 0.0, 0.0, 0.0]
 
 
 FEET_SITES = [

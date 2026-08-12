@@ -156,6 +156,7 @@ def brax_ppo_config(
       "H1JoystickGaitTracking",
       "Op3Joystick",
       "SpotFlatTerrainJoystick",
+      "SpotArmFlatTerrainJoystick",
       "SpotGetup",
       "SpotJoystickGaitTracking",
   ):
@@ -199,7 +200,7 @@ def rsl_rl_config(
           max_grad_norm=1.0,
       ),
       num_steps_per_env=24,  # per iteration
-      max_iterations=100000,  # number of policy updates
+      max_iterations=10000,  # number of policy updates
       empirical_normalization=True,
       # logging
       save_interval=50,  # check for potential saves every this many iterations

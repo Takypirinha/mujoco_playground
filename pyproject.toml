@@ -82,6 +82,7 @@ packages = ["mujoco_playground", "learning"]
 [project.scripts]
 train-jax-ppo = "learning.train_jax_ppo:run"
 train-rsl-ppo = "learning.train_rsl_rl:run"
+evaluate-rsl-ppo = "learning.evaluate_rsl_rl:run"
 
 [tool.ruff]
 lint.select = [
