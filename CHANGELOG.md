@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- Added validated flattened RSL-RL hyperparameter overrides and persisted the
+  effective environment and training configurations for reproducible runs.
+- Updated numerical RSL-RL evaluation to reconstruct policies and environments
+  from checkpoint-side configuration files, with fallback for legacy runs.
+- Reworked the Spot/SpotArm Colab workflow with explicit fresh, fine-tuning and
+  resume modes, configurable rewards and PPO settings, live TensorBoard, and a
+  clean reviewable notebook artifact.
+
 ## [0.2.0] - 2026-03-16
 
 - Added vision-based PPO training configs for `CartpoleBalance` and

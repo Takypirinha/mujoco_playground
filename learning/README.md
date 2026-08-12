@@ -53,6 +53,30 @@ train-rsl-ppo \
   --save_interval=50
 ```
 
+Environment and RSL-RL settings can be changed with validated, flattened JSON
+maps. Keys must already exist in the selected presets; unknown keys and
+incompatible values fail before training starts:
+
+```bash
+train-rsl-ppo \
+  --env_name=SpotArmFlatTerrainJoystick \
+  --playground_config_overrides='{
+    "reward_config.scales.tracking_lin_vel": 1.5,
+    "reward_config.scales.orientation": -5.0
+  }' \
+  --training_config_overrides='{
+    "algorithm.learning_rate": 0.0003,
+    "algorithm.entropy_coef": 0.001,
+    "num_steps_per_env": 24
+  }'
+```
+
+Dedicated operational flags take precedence over the generic training map:
+`--seed`, `--max_iterations` and `--save_interval` therefore remain the
+recommended way to control one session. The effective environment config is
+stored in `checkpoints/config.json`, the effective PPO config in
+`training_config.json`, and both raw override maps in `run_metadata.json`.
+
 `sync_root` is optional. When provided, every completed model checkpoint plus
 the run configs and TensorBoard events are mirrored atomically to that root.
 This is intended for preemptible notebook runtimes; high-frequency training
@@ -69,8 +93,11 @@ evaluate-rsl-ppo \
   --episodes=5
 ```
 
-The evaluator writes per-episode CSV metrics and a JSON summary. A persistent
-Colab workflow is available in
-[`notebooks/spot_rsl_rl_colab.ipynb`](notebooks/spot_rsl_rl_colab.ipynb). A
-beginner-friendly Italian walkthrough is available in
+The evaluator writes per-episode CSV metrics and a JSON summary. When those
+files are available beside the checkpoint, it reconstructs the environment
+and policy from the saved effective configs; historical checkpoints without
+configs fall back to the current presets. A persistent Colab workflow with
+forms, resume validation and live TensorBoard is available in
+[`notebooks/spot_rsl_rl_colab_v2.ipynb`](notebooks/spot_rsl_rl_colab_v2.ipynb).
+An Italian walkthrough is available in
 [`notebooks/README.md`](notebooks/README.md).

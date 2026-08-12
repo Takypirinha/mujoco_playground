@@ -34,6 +34,9 @@ import torch
 import warp as wp
 
 from learning.checkpoint_sync import SyncingOnPolicyRunner
+from learning.rsl_rl_config_utils import apply_config_overrides
+from learning.rsl_rl_config_utils import apply_operational_settings
+from learning.rsl_rl_config_utils import parse_config_overrides
 from mujoco_playground import registry
 from mujoco_playground import wrapper_torch
 import mujoco_playground
@@ -67,6 +70,11 @@ _PLAYGROUND_CONFIG_OVERRIDES = flags.DEFINE_string(
     "playground_config_overrides",
     None,
     "Overrides for the playground env config.",
+)
+_TRAINING_CONFIG_OVERRIDES = flags.DEFINE_string(
+    "training_config_overrides",
+    None,
+    "JSON object of flattened RSL-RL config overrides.",
 )
 _LOAD_RUN_NAME = flags.DEFINE_string(
     "load_run_name", None, "Run name to load from (for checkpoint restoration)."
@@ -172,14 +180,17 @@ def main(argv):
   # If play-only, use fewer envs
   num_envs = 1 if _PLAY_ONLY.value else _NUM_ENVS.value
 
-  # Load default config from registry
+  # Load and override the environment config before saving or constructing it.
   env_cfg = registry.get_default_config(_ENV_NAME.value)
   env_cfg.impl = _IMPL.value
+  env_cfg_overrides = parse_config_overrides(
+      _PLAYGROUND_CONFIG_OVERRIDES.value, "playground_config_overrides"
+  )
+  apply_config_overrides(
+      env_cfg, env_cfg_overrides, "playground_config_overrides"
+  )
   print(f"Environment config:\n{env_cfg}")
-
-  env_cfg_overrides = {}
-  if _PLAYGROUND_CONFIG_OVERRIDES.value is not None:
-    env_cfg_overrides = json.loads(_PLAYGROUND_CONFIG_OVERRIDES.value)
+  if env_cfg_overrides:
     print(f"Environment config overrides:\n{env_cfg_overrides}\n")
 
   # Generate unique experiment name
@@ -228,9 +239,7 @@ def main(argv):
     render_trajectory.append(state)
 
   # Create the environment
-  raw_env = registry.load(
-      _ENV_NAME.value, config=env_cfg, config_overrides=env_cfg_overrides
-  )
+  raw_env = registry.load(_ENV_NAME.value, config=env_cfg)
   brax_env = wrapper_torch.RSLRLBraxWrapper(
       raw_env,
       num_envs,
@@ -247,6 +256,14 @@ def main(argv):
 
   # Build RSL-RL config
   train_cfg = get_rl_config(_ENV_NAME.value)
+  train_cfg_overrides = parse_config_overrides(
+      _TRAINING_CONFIG_OVERRIDES.value, "training_config_overrides"
+  )
+  apply_config_overrides(
+      train_cfg, train_cfg_overrides, "training_config_overrides"
+  )
+  if train_cfg_overrides:
+    print(f"Training config overrides:\n{train_cfg_overrides}\n")
 
   obs_size = raw_env.observation_size
   if isinstance(obs_size, dict):
@@ -254,16 +271,16 @@ def main(argv):
   else:
     train_cfg.obs_groups = {"policy": ["state"], "critic": ["state"]}
 
-  # Overwrite default config with flags
-  train_cfg.seed = _SEED.value
-  train_cfg.run_name = exp_name
-  train_cfg.resume = _LOAD_RUN_NAME.value is not None
-  train_cfg.load_run = _LOAD_RUN_NAME.value if _LOAD_RUN_NAME.value else "-1"
-  train_cfg.checkpoint = _CHECKPOINT_NUM.value
-  if _MAX_ITERATIONS.value is not None:
-    train_cfg.max_iterations = _MAX_ITERATIONS.value
-  if _SAVE_INTERVAL.value is not None:
-    train_cfg.save_interval = _SAVE_INTERVAL.value
+  # Dedicated session flags intentionally take precedence over generic JSON.
+  apply_operational_settings(
+      train_cfg,
+      seed=_SEED.value,
+      run_name=exp_name,
+      load_run_name=_LOAD_RUN_NAME.value,
+      checkpoint_num=_CHECKPOINT_NUM.value,
+      max_iterations=_MAX_ITERATIONS.value,
+      save_interval=_SAVE_INTERVAL.value,
+  )
 
   train_cfg_dict = train_cfg.to_dict()
   sync_run_dir = None
@@ -289,6 +306,8 @@ def main(argv):
       "device": device,
       "seed": _SEED.value,
       "implementation": _IMPL.value,
+      "playground_config_overrides": env_cfg_overrides,
+      "training_config_overrides": train_cfg_overrides,
       "playground_commit": _git_commit(),
       "python": sys.version,
       "gpu": (
@@ -337,9 +356,7 @@ def main(argv):
   policy = runner.get_inference_policy(device=device)
 
   # Example: run a single rollout
-  eval_env = registry.load(
-      _ENV_NAME.value, config=env_cfg, config_overrides=env_cfg_overrides
-  )
+  eval_env = registry.load(_ENV_NAME.value, config=env_cfg)
   jit_reset = jax.jit(eval_env.reset)
   jit_step = jax.jit(eval_env.step)
 

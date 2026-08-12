@@ -17,6 +17,7 @@ from rsl_rl.modules import ActorCritic
 from tensordict import TensorDict
 import torch
 
+from learning.rsl_rl_checkpoint_config import load_checkpoint_configs
 from mujoco_playground import registry
 from mujoco_playground import wrapper_torch
 from mujoco_playground.config import locomotion_params
@@ -62,23 +63,25 @@ def _mean_summary(rows: list[dict[str, float]]) -> dict[str, object]:
   }
 
 
-def _load_policy(env, checkpoint_path: str, device: str):
+def _load_policy(env, checkpoint_path: str, device: str, train_config):
   """Recreate the RSL-RL actor/critic without a GPU-only training wrapper."""
-  train_config = locomotion_params.rsl_rl_config(_ENV_NAME.value)
   policy_config = train_config.policy.to_dict()
   policy_config.pop("class_name", None)
+  obs_groups = train_config.get(
+      "obs_groups", {"policy": ["state"], "critic": ["privileged_state"]}
+  )
+  if hasattr(obs_groups, "to_dict"):
+    obs_groups = obs_groups.to_dict()
   obs = TensorDict(
       {
-          "state": torch.zeros((1, env.observation_size["state"][0])),
-          "privileged_state": torch.zeros(
-              (1, env.observation_size["privileged_state"][0])
-          ),
+          key: torch.zeros((1, shape[0]))
+          for key, shape in env.observation_size.items()
       },
       batch_size=[1],
   )
   model = ActorCritic(
       obs,
-      {"policy": ["state"], "critic": ["privileged_state"]},
+      obs_groups,
       env.action_size,
       actor_obs_normalization=train_config.empirical_normalization,
       critic_obs_normalization=train_config.empirical_normalization,
@@ -184,10 +187,17 @@ def main(argv) -> None:
   if commands.ndim != 2 or commands.shape[1] != 3:
     raise ValueError("commands must be a JSON list of [vx, vy, wz] triples")
 
-  env_config = registry.get_default_config(_ENV_NAME.value)
+  env_config, training_config, config_sources = load_checkpoint_configs(
+      _ENV_NAME.value,
+      _CHECKPOINT.value,
+      registry.get_default_config,
+      locomotion_params.rsl_rl_config,
+  )
   env_config.impl = _IMPL.value
   env = registry.load(_ENV_NAME.value, config=env_config)
-  policy = _load_policy(env, _CHECKPOINT.value, _DEVICE.value)
+  policy = _load_policy(
+      env, _CHECKPOINT.value, _DEVICE.value, training_config
+  )
   rows = []
   for command_index, command in enumerate(commands):
     for episode in range(_EPISODES.value):
@@ -213,6 +223,7 @@ def main(argv) -> None:
   summary = {
       "environment": _ENV_NAME.value,
       "checkpoint": str(Path(_CHECKPOINT.value).resolve()),
+      "config_sources": config_sources,
       "commands": commands.tolist(),
       **_mean_summary(rows),
   }
