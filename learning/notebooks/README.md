@@ -73,35 +73,71 @@ storiche prive di JSON viene usato il preset corrente.
 
 ## Ricompense e iperparametri
 
-Gli override sono dizionari con chiavi puntate. Il dizionario vuoto mantiene
-i preset esistenti.
+Il notebook espone tutti i parametri regolabili esistenti in dizionari per
+categoria. Ogni voce vale inizialmente `None`: questo significa che il trainer
+usa il valore del preset indicato nel commento. Soltanto le voci modificate
+vengono convertite nelle chiavi puntate accettate dalla CLI.
 
 ```python
-ENV_OVERRIDES = {
-    'reward_config.scales.tracking_lin_vel': 1.5,
-    'reward_config.scales.tracking_ang_vel': 0.8,
-    'reward_config.scales.orientation': -5.0,
-    'reward_config.scales.action_rate': -0.01,
-    'reward_config.scales.energy': -0.001,
-    'reward_config.tracking_sigma': 0.25,
+REWARD_SCALE_OVERRIDES = {
+    'tracking_lin_vel': 2.0,  # override attivo
+    'tracking_ang_vel': None, # mantiene 0.8
+    # ...tutte le altre componenti sono già elencate nel notebook.
 }
 
-TRAINING_OVERRIDES = {
-    'algorithm.learning_rate': 3e-4,
-    'algorithm.entropy_coef': 0.001,
-    'algorithm.gamma': 0.99,
-    'algorithm.lam': 0.95,
-    'algorithm.clip_param': 0.2,
-    'algorithm.num_learning_epochs': 5,
-    'algorithm.num_mini_batches': 4,
-    'num_steps_per_env': 24,
+ALGORITHM_OVERRIDES = {
+    'learning_rate': 1e-4,
+    'gamma': None,
+    # ...
 }
 ```
 
-`ENV_OVERRIDES` espone termini di ricompensa già implementati nell'ambiente;
-non crea nuove funzioni matematiche. Errori di nome o tipo vengono rifiutati
-prima di costruire il runner. `SEED`, `MAX_ITERATIONS` e `SAVE_INTERVAL` della
-cella hanno precedenza sugli omonimi valori generici di training.
+Le categorie disponibili sono:
+
+| Gruppo | Parametri |
+| --- | --- |
+| Reward | 14 scale, `tracking_sigma`, `max_foot_height` |
+| Osservazioni | rumore su giunti, giroscopio, gravità e piedi |
+| Comandi | intervalli di velocità lineare e yaw |
+| Perturbazioni | abilitazione, intensità, durata e intervallo dei kick |
+| Ambiente | timestep, episodio, PD, termination, action repeat/scale e history |
+| Ambiente avanzato | `naconmax` e `njmax` |
+| Policy | rumore iniziale, layer actor/critic e attivazione |
+| PPO | loss, clipping, entropy, epoch, minibatch, learning rate, schedule, GAE e gradient clipping |
+| Runner | passi per ambiente e normalizzazione empirica |
+
+Le componenti di reward già implementate sono:
+
+| Nome TensorBoard | Significato | Peso preset |
+| --- | --- | ---: |
+| `reward/tracking_lin_vel` | tracking della velocità lineare XY | 1.5 |
+| `reward/tracking_ang_vel` | tracking della velocità yaw | 0.8 |
+| `reward/lin_vel_z` | penalità velocità verticale | -2.0 |
+| `reward/ang_vel_xy` | penalità velocità angolare roll/pitch | -0.05 |
+| `reward/orientation` | penalità inclinazione del torso | -5.0 |
+| `reward/termination` | penalità caduta anticipata | -1.0 |
+| `reward/posture` | mantenimento della postura nominale | 1.0 |
+| `reward/torques` | penalità sulle coppie | -0.0002 |
+| `reward/action_rate` | regolarità temporale delle azioni | -0.01 |
+| `reward/energy` | penalità del consumo meccanico | -0.001 |
+| `reward/feet_slip` | scivolamento dei piedi in contatto | -0.1 |
+| `reward/feet_clearance` | clearance durante il movimento | -2.0 |
+| `reward/feet_height` | errore del picco in swing | -0.1 |
+| `reward/feet_air_time` | durata della fase aerea | 0.1 |
+
+Queste metriche sono già inoltrate a TensorBoard e rappresentano il contributo
+dopo l'applicazione del peso. L'estensione del notebook non introduce nuove
+formule di reward.
+
+`IMPL` seleziona esplicitamente `jax` o `warp` sia per training sia per
+evaluation. `SEED`, `MAX_ITERATIONS` e `SAVE_INTERVAL` restano campi dedicati.
+I campi RSL-RL interni che selezionano classi, checkpoint e resume non sono
+esposti come override, perché vengono gestiti dal workflow.
+
+Cambiare `history_len`, `actor_hidden_dims` o `critic_hidden_dims` rende in
+genere incompatibile un checkpoint preesistente. Timestep, `action_repeat`,
+`naconmax` e `njmax` modificano la compilazione JAX e possono influire su
+prestazioni, memoria e dinamica.
 
 Per esperimenti confrontabili conviene modificare pochi termini per volta,
 assegnare un `RUN_NAME` univoco e conservare il riepilogo mostrato prima del

@@ -101,3 +101,6 @@ forms, resume validation and live TensorBoard is available in
 [`notebooks/spot_rsl_rl_colab_v2.ipynb`](notebooks/spot_rsl_rl_colab_v2.ipynb).
 An Italian walkthrough is available in
 [`notebooks/README.md`](notebooks/README.md).
+The Spot notebook exposes the complete existing Spot/SpotArm reward,
+environment, policy and PPO parameter catalog through categorized dictionaries;
+`None` keeps the selected preset value.

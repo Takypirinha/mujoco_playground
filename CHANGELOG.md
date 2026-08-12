@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 - Reworked the Spot/SpotArm Colab workflow with explicit fresh, fine-tuning and
   resume modes, configurable rewards and PPO settings, live TensorBoard, and a
   clean reviewable notebook artifact.
+- Exposed the complete existing Spot/SpotArm environment, reward, policy and
+  PPO parameter catalog in the Colab workflow without changing reward formulas.
 
 ## [0.2.0] - 2026-03-16
 

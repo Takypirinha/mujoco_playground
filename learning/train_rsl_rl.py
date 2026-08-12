@@ -245,7 +245,7 @@ def main(argv):
       num_envs,
       _SEED.value,
       env_cfg.episode_length,
-      1,
+      env_cfg.action_repeat,
       render_callback=render_callback,
       randomization_fn=randomizer,
       device_rank=device_rank,
