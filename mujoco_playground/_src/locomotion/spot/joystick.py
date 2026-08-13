@@ -55,7 +55,7 @@ def default_config() -> config_dict.ConfigDict:
               ang_vel_xy=-0.05,
               orientation=-5.0,
               termination=-1.0,
-              posture=1.0,
+              posture=0.5,
               torques=-0.0002,
               action_rate=-0.01,
               energy=-0.001,
@@ -163,7 +163,7 @@ class Joystick(spot_base.SpotEnv):
     self._foot_linvel_sensor_adr = jp.array(foot_linvel_sensor_adr)
 
     # Weights for the posture cost.
-    self._weights = jp.array([1.0, 1.0, 1.0] * 4)
+    self._weights = jp.array([1.0, 1.0, 0.1] * 4)
 
   @property
   def action_size(self) -> int:
@@ -466,9 +466,7 @@ class Joystick(spot_base.SpotEnv):
         "orientation": self._cost_orientation(
             self.get_gravity(data), data.qpos[2]
         ),
-        "posture": self._reward_posture(
-            data.qpos[self._leg_qpos_ids], info["command"]
-        ),
+        "posture": self._reward_posture(data.qpos[self._leg_qpos_ids]),
         "termination": self._cost_termination(done),
         "torques": self._cost_torques(
             data.actuator_force[self._leg_actuator_ids]
@@ -492,17 +490,10 @@ class Joystick(spot_base.SpotEnv):
 
   # Tracking rewards.
 
-  def _reward_posture(
-      self, joint_angles: jax.Array, commands: jax.Array
-  ) -> jax.Array:
+  def _reward_posture(self, joint_angles: jax.Array) -> jax.Array:
+    """Reward proximity to the nominal leg pose for every command."""
     cost = jp.sum(jp.square(joint_angles - self._default_pose) * self._weights)
-    cmd_norm = jp.linalg.norm(commands)
-    weight = jp.where(
-        cmd_norm < 0.01,
-        -10.0,
-        0.0,
-    )
-    return jp.exp(weight * cost)
+    return jp.exp(-cost)
 
   def _reward_tracking_lin_vel(
       self,
