@@ -56,6 +56,7 @@ def default_config() -> config_dict.ConfigDict:
               orientation=-5.0,
               termination=-1.0,
               posture=0.5,
+              stand_still=-1.0,
               torques=-0.0002,
               action_rate=-0.01,
               energy=-0.001,
@@ -467,6 +468,9 @@ class Joystick(spot_base.SpotEnv):
             self.get_gravity(data), data.qpos[2]
         ),
         "posture": self._reward_posture(data.qpos[self._leg_qpos_ids]),
+        "stand_still": self._cost_stand_still(
+            info["command"], data.qpos[self._leg_qpos_ids]
+        ),
         "termination": self._cost_termination(done),
         "torques": self._cost_torques(
             data.actuator_force[self._leg_actuator_ids]
@@ -553,6 +557,15 @@ class Joystick(spot_base.SpotEnv):
   def _cost_termination(self, done: jax.Array) -> jax.Array:
     # Penalize early termination.
     return done
+
+  def _cost_stand_still(
+      self, commands: jax.Array, joint_angles: jax.Array
+  ) -> jax.Array:
+    """Penalize deviations from the nominal pose for zero commands."""
+    cmd_norm = jp.linalg.norm(commands)
+    return jp.sum(jp.abs(joint_angles - self._default_pose)) * (
+        cmd_norm < 0.01
+    )
 
   # Feet related rewards.
 
