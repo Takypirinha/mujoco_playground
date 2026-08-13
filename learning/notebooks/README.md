@@ -8,7 +8,7 @@ la guida va aggiornata quando cambiano celle, flag o struttura delle run.
 
 ## Prerequisiti
 
-- il branch `spot-arm-colab` deve essere pubblicato nel fork indicato da
+- il branch `spotarm-reward-upgrade` deve essere pubblicato nel fork indicato da
   `REPO_URL`;
 - Colab deve usare un runtime GPU;
 - Google Drive deve contenere la cartella `mujoco_playground_runs`;
@@ -96,11 +96,11 @@ Le categorie disponibili sono:
 
 | Gruppo | Parametri |
 | --- | --- |
-| Reward | 14 scale, `tracking_sigma`, `max_foot_height` |
+| Reward | 16 scale, `tracking_sigma`, `max_foot_height` |
 | Osservazioni | rumore su giunti, giroscopio, gravità e piedi |
 | Comandi | intervalli di velocità lineare e yaw |
 | Perturbazioni | abilitazione, intensità, durata e intervallo dei kick |
-| Ambiente | timestep, episodio, PD, termination, action repeat/scale e history |
+| Ambiente | timestep, episodio, PD, termination, action repeat/scale, history e limite articolare soft |
 | Ambiente avanzato | `naconmax` e `njmax` |
 | Policy | rumore iniziale, layer actor/critic e attivazione |
 | PPO | loss, clipping, entropy, epoch, minibatch, learning rate, schedule, GAE e gradient clipping |
@@ -116,7 +116,9 @@ Le componenti di reward già implementate sono:
 | `reward/ang_vel_xy` | penalità velocità angolare roll/pitch | -0.05 |
 | `reward/orientation` | penalità inclinazione del torso | -5.0 |
 | `reward/termination` | penalità caduta anticipata | -1.0 |
-| `reward/posture` | mantenimento della postura nominale | 1.0 |
+| `reward/posture` | mantenimento morbido della postura nominale, sempre attivo | 0.5 |
+| `reward/stand_still` | ritorno alla posa nominale a comando nullo | -1.0 |
+| `reward/dof_pos_limits` | superamento dei limiti articolari soft | -1.0 |
 | `reward/torques` | penalità sulle coppie | -0.0002 |
 | `reward/action_rate` | regolarità temporale delle azioni | -0.01 |
 | `reward/energy` | penalità del consumo meccanico | -0.001 |
@@ -125,9 +127,10 @@ Le componenti di reward già implementate sono:
 | `reward/feet_height` | errore del picco in swing | -0.1 |
 | `reward/feet_air_time` | durata della fase aerea | 0.1 |
 
-Queste metriche sono già inoltrate a TensorBoard e rappresentano il contributo
-dopo l'applicazione del peso. L'estensione del notebook non introduce nuove
-formule di reward.
+Queste metriche sono inoltrate a TensorBoard e rappresentano il contributo
+dopo l'applicazione del peso. Il preset usa inoltre reset casuali di posizione,
+yaw e velocità della base; il trainer applica automaticamente il domain
+randomizer registrato per Spot e SpotArm.
 
 `IMPL` seleziona esplicitamente `jax` o `warp` sia per training sia per
 evaluation. `SEED`, `MAX_ITERATIONS` e `SAVE_INTERVAL` restano campi dedicati.

@@ -14,10 +14,10 @@
 # ==============================================================================
 """Tests for the fixed-arm Spot joystick environment."""
 
-from absl.testing import absltest
 import jax
 import jax.numpy as jp
 import numpy as np
+from absl.testing import absltest
 
 from mujoco_playground._src import locomotion
 from mujoco_playground._src.locomotion.spot import spot_constants as consts
@@ -59,6 +59,90 @@ class SpotArmJoystickTest(absltest.TestCase):
     self.assertTrue(
         np.isfinite(np.asarray(state.obs["privileged_state"])).all()
     )
+
+  def test_reward_regularizers_match_their_definitions(self) -> None:
+    home = self.env._default_pose
+    displaced = home.at[0].add(0.2).at[2].add(0.3)
+
+    self.assertAlmostEqual(float(self.env._reward_posture(home)), 1.0)
+    expected_posture = np.exp(-(0.2**2 + 0.1 * 0.3**2))
+    self.assertAlmostEqual(
+        float(self.env._reward_posture(displaced)), expected_posture, places=6
+    )
+
+    zero_command = jp.zeros(3)
+    moving_command = jp.array([0.2, 0.0, 0.0])
+    expected_distance = 0.2 + 0.3
+    self.assertAlmostEqual(
+        float(self.env._cost_stand_still(zero_command, displaced)),
+        expected_distance,
+        places=6,
+    )
+    self.assertEqual(
+        float(self.env._cost_stand_still(moving_command, displaced)), 0.0
+    )
+
+  def test_soft_joint_limits_are_physical_and_piecewise_linear(self) -> None:
+    physical_limits = np.asarray(
+        self.env.mj_model.jnt_range[
+            [self.env.mj_model.joint(name).id for name in consts.LEG_JOINTS]
+        ]
+    )
+    soft_lowers = np.asarray(self.env._soft_lowers)
+    soft_uppers = np.asarray(self.env._soft_uppers)
+    home = np.asarray(self.env._default_pose)
+
+    self.assertTrue(np.all(physical_limits[:, 0] < soft_lowers))
+    self.assertTrue(np.all(soft_lowers < home))
+    self.assertTrue(np.all(home < soft_uppers))
+    self.assertTrue(np.all(soft_uppers < physical_limits[:, 1]))
+    self.assertEqual(
+        float(self.env._cost_joint_pos_limits(jp.array(home))), 0.0
+    )
+
+    below = self.env._soft_lowers.at[0].add(-0.1)
+    above = self.env._soft_uppers.at[1].add(0.2)
+    self.assertAlmostEqual(
+        float(self.env._cost_joint_pos_limits(below)), 0.1, places=6
+    )
+    self.assertAlmostEqual(
+        float(self.env._cost_joint_pos_limits(above)), 0.2, places=6
+    )
+
+  def test_random_reset_is_bounded_reproducible_and_keeps_arm_home(
+      self,
+  ) -> None:
+    reset = jax.jit(self.env.reset)
+    state = reset(jax.random.PRNGKey(7))
+    repeated = reset(jax.random.PRNGKey(7))
+    different = reset(jax.random.PRNGKey(8))
+
+    np.testing.assert_allclose(state.data.qpos, repeated.data.qpos)
+    np.testing.assert_allclose(state.data.qvel, repeated.data.qvel)
+    self.assertFalse(
+        np.allclose(
+            np.asarray(state.data.qpos), np.asarray(different.data.qpos)
+        )
+    )
+    self.assertFalse(
+        np.allclose(
+            np.asarray(state.data.qvel), np.asarray(different.data.qvel)
+        )
+    )
+
+    dxy = np.asarray(state.data.qpos[:2] - self.env._init_q[:2])
+    self.assertTrue(np.all(np.abs(dxy) <= 0.5))
+    self.assertTrue(np.all(np.abs(np.asarray(state.data.qvel[:6])) <= 0.5))
+    np.testing.assert_allclose(
+        state.data.qpos[self.env._leg_qpos_ids], self.env._default_pose
+    )
+    np.testing.assert_allclose(
+        state.data.qpos[self.env._arm_qpos_ids], consts.ARM_HOME
+    )
+    np.testing.assert_allclose(state.data.qvel[self.env._arm_dof_ids], 0.0)
+    np.testing.assert_allclose(state.info["last_act"], 0.0)
+    np.testing.assert_allclose(state.info["last_last_act"], 0.0)
+    np.testing.assert_allclose(state.info["qpos_error_history"], 0.0)
 
 
 if __name__ == "__main__":

@@ -68,6 +68,8 @@ class SpotRslRlColabNotebookTest(absltest.TestCase):
             "orientation",
             "termination",
             "posture",
+            "stand_still",
+            "dof_pos_limits",
             "torques",
             "action_rate",
             "energy",
@@ -96,6 +98,7 @@ class SpotRslRlColabNotebookTest(absltest.TestCase):
             "action_repeat",
             "action_scale",
             "history_len",
+            "soft_joint_pos_limit_factor",
         },
     )
     self.assertEqual(
@@ -150,9 +153,7 @@ class SpotRslRlColabNotebookTest(absltest.TestCase):
         ("", {"num_steps_per_env": 32}),
     ])
 
-    self.assertEqual(
-        overrides, {"algorithm.lam": 0.9, "num_steps_per_env": 32}
-    )
+    self.assertEqual(overrides, {"algorithm.lam": 0.9, "num_steps_per_env": 32})
 
   def test_backend_is_forwarded_to_training_and_evaluation(self) -> None:
     source = self.path.read_text(encoding="utf-8")

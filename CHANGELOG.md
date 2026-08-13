@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Revised Spot and SpotArm locomotion with an always-active nominal-pose
+  reward, stand-still and soft joint-limit costs, randomized resets, and a
+  registered dynamics randomizer while preserving policy I/O dimensions.
 - Added validated flattened RSL-RL hyperparameter overrides and persisted the
   effective environment and training configurations for reproducible runs.
 - Updated numerical RSL-RL evaluation to reconstruct policies and environments
