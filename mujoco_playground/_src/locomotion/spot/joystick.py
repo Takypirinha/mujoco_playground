@@ -18,12 +18,12 @@ from typing import Any, Dict, Optional, Union
 
 import jax
 import jax.numpy as jp
+import numpy as np
 from ml_collections import config_dict
 from mujoco import mjx
-import numpy as np
+from mujoco.mjx._src import math
 
-from mujoco_playground._src import gait
-from mujoco_playground._src import mjx_env
+from mujoco_playground._src import gait, mjx_env
 from mujoco_playground._src.locomotion.spot import base as spot_base
 from mujoco_playground._src.locomotion.spot import spot_constants as consts
 
@@ -180,10 +180,33 @@ class Joystick(spot_base.SpotEnv):
     return len(consts.LEG_JOINTS)
 
   def reset(self, rng: jax.Array) -> mjx_env.State:
+    qpos = self._init_q
+    qvel = jp.zeros(self.mjx_model.nv)
+
+    rng, xy_rng = jax.random.split(rng)
+    dxy = jax.random.uniform(xy_rng, (2,), minval=-0.5, maxval=0.5)
+    qpos = qpos.at[0:2].add(dxy)
+
+    rng, yaw_rng = jax.random.split(rng)
+    yaw = jax.random.uniform(yaw_rng, (1,), minval=-jp.pi, maxval=jp.pi)
+    yaw_quat = math.axis_angle_to_quat(jp.array([0, 0, 1]), yaw)
+    qpos = qpos.at[3:7].set(math.quat_mul(qpos[3:7], yaw_quat))
+
+    rng, velocity_rng = jax.random.split(rng)
+    base_velocity = jax.random.uniform(
+        velocity_rng, (6,), minval=-0.5, maxval=0.5
+    )
+    qvel = qvel.at[0:6].set(base_velocity)
+
+    if self._with_arm:
+      qpos = qpos.at[self._arm_qpos_ids].set(self._arm_home)
+      qvel = qvel.at[self._arm_dof_ids].set(0.0)
+
     data = mjx_env.make_data(
         self.mj_model,
-        qpos=self._init_q,
-        qvel=jp.zeros(self.mjx_model.nv),
+        qpos=qpos,
+        qvel=qvel,
+        ctrl=self._default_ctrl,
         impl=self.mjx_model.impl.value,
         naconmax=self._config.naconmax,
         njmax=self._config.njmax,
@@ -263,7 +286,7 @@ class Joystick(spot_base.SpotEnv):
       metrics[f"reward/{k}"] = jp.zeros(())
     metrics["swing_peak"] = jp.zeros(())
 
-    obs = self._get_obs(data, info, noise_rng)
+    obs = self._get_obs(data, info, noise_rng, update_history=False)
     reward, done = jp.zeros(2)
     return mjx_env.State(data, obs, reward, done, metrics, info)
 
@@ -368,6 +391,7 @@ class Joystick(spot_base.SpotEnv):
       data: mjx.Data,
       info: dict[str, Any],
       rng: jax.Array,
+      update_history: bool = True,
   ) -> mjx_env.Observation:
     gyro = self.get_gyro(data)  # (3,)
     rng, noise_rng = jax.random.split(rng)
@@ -410,11 +434,13 @@ class Joystick(spot_base.SpotEnv):
     feet_pos = feet_pos.ravel()  # (12,)
     noisy_feet_pos = noisy_feet_pos.ravel()  # (12,)
 
-    qpos_error_history = (
-        jp.roll(info["qpos_error_history"], self.action_size)
-        .at[: self.action_size]
-        .set(noisy_joint_angles - info["motor_targets"])
-    )
+    qpos_error_history = info["qpos_error_history"]
+    if update_history:
+      qpos_error_history = (
+          jp.roll(qpos_error_history, self.action_size)
+          .at[: self.action_size]
+          .set(noisy_joint_angles - info["motor_targets"])
+      )
     info["qpos_error_history"] = qpos_error_history
 
     # cos = jp.cos(info["phase"])
