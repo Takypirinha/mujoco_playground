@@ -33,13 +33,13 @@ import mujoco
 import torch
 import warp as wp
 
+import mujoco_playground
 from learning.checkpoint_sync import SyncingOnPolicyRunner
 from learning.rsl_rl_config_utils import apply_config_overrides
 from learning.rsl_rl_config_utils import apply_operational_settings
 from learning.rsl_rl_config_utils import parse_config_overrides
 from mujoco_playground import registry
 from mujoco_playground import wrapper_torch
-import mujoco_playground
 from mujoco_playground.config import locomotion_params
 from mujoco_playground.config import manipulation_params
 
@@ -229,7 +229,7 @@ def main(argv):
     json.dump(env_cfg.to_dict(), fp, indent=4)
 
   # Domain randomization
-  randomizer = registry.get_domain_randomizer(_ENV_NAME.value)
+  randomizer = registry.get_domain_randomizer(_ENV_NAME.value, config=env_cfg)
 
   # We'll store environment states during rendering
   render_trajectory = []

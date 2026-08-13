@@ -34,9 +34,9 @@ import mediapy as media
 from ml_collections import config_dict
 import mujoco
 
+import mujoco_playground
 from mujoco_playground import registry
 from mujoco_playground import wrapper
-import mujoco_playground
 from mujoco_playground.config import dm_control_suite_params
 from mujoco_playground.config import locomotion_params
 from mujoco_playground.config import manipulation_params
@@ -377,7 +377,7 @@ def main(argv):
 
   if _DOMAIN_RANDOMIZATION.value:
     training_params["randomization_fn"] = registry.get_domain_randomizer(
-        _ENV_NAME.value
+        _ENV_NAME.value, config=env_cfg
     )
 
   num_eval_envs = ppo_params.get("num_eval_envs", 128)

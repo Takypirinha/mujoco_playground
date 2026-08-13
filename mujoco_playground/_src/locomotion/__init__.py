@@ -197,6 +197,7 @@ def load(
 
 def get_domain_randomizer(
     env_name: str,
+    config: Optional[config_dict.ConfigDict] = None,
 ) -> Optional[Callable[[mjx.Model, jax.Array], Tuple[mjx.Model, mjx.Model]]]:
   """Get the default domain randomizer for an environment."""
   if env_name not in _randomizer:
@@ -205,4 +206,11 @@ def get_domain_randomizer(
         " registry."
     )
     return None
-  return _randomizer[env_name]
+  randomizer = _randomizer[env_name]
+  config = config or get_default_config(env_name)
+  if "domain_randomization_config" not in config:
+    return randomizer
+  randomization_config = config.domain_randomization_config
+  if not randomization_config.enabled:
+    return None
+  return functools.partial(randomizer, config=randomization_config)

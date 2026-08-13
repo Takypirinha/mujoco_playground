@@ -25,6 +25,7 @@ from mujoco.mjx._src import math
 
 from mujoco_playground._src import gait, mjx_env
 from mujoco_playground._src.locomotion.spot import base as spot_base
+from mujoco_playground._src.locomotion.spot import randomize as spot_randomize
 from mujoco_playground._src.locomotion.spot import spot_constants as consts
 
 
@@ -40,6 +41,13 @@ def default_config() -> config_dict.ConfigDict:
       action_scale=0.3,
       history_len=3,
       soft_joint_pos_limit_factor=0.95,
+      reset_config=config_dict.create(
+          enabled=True,
+          xy_range=[-0.5, 0.5],
+          yaw_range=[-float(np.pi), float(np.pi)],
+          base_velocity_range=[-0.5, 0.5],
+      ),
+      domain_randomization_config=spot_randomize.default_config(),
       obs_noise=config_dict.create(
           scales=config_dict.create(
               joint_pos=0.05,
@@ -173,6 +181,20 @@ class Joystick(spot_base.SpotEnv):
 
     # Weights for the posture cost.
     self._weights = jp.array([1.0, 1.0, 0.1] * 4)
+    self._reset_xy_range = self._validated_reset_range("xy_range")
+    self._reset_yaw_range = self._validated_reset_range("yaw_range")
+    self._reset_base_velocity_range = self._validated_reset_range(
+        "base_velocity_range"
+    )
+
+  def _validated_reset_range(self, name: str) -> tuple[float, float]:
+    values = np.asarray(self._config.reset_config[name], dtype=np.float64)
+    if values.shape != (2,) or not np.isfinite(values).all():
+      raise ValueError(f"reset_config.{name} must be finite [min, max]")
+    lower, upper = float(values[0]), float(values[1])
+    if lower > upper:
+      raise ValueError(f"reset_config.{name} must satisfy min <= max")
+    return lower, upper
 
   @property
   def action_size(self) -> int:
@@ -183,20 +205,34 @@ class Joystick(spot_base.SpotEnv):
     qpos = self._init_q
     qvel = jp.zeros(self.mjx_model.nv)
 
-    rng, xy_rng = jax.random.split(rng)
-    dxy = jax.random.uniform(xy_rng, (2,), minval=-0.5, maxval=0.5)
-    qpos = qpos.at[0:2].add(dxy)
+    if self._config.reset_config.enabled:
+      rng, xy_rng = jax.random.split(rng)
+      dxy = jax.random.uniform(
+          xy_rng,
+          (2,),
+          minval=self._reset_xy_range[0],
+          maxval=self._reset_xy_range[1],
+      )
+      qpos = qpos.at[0:2].add(dxy)
 
-    rng, yaw_rng = jax.random.split(rng)
-    yaw = jax.random.uniform(yaw_rng, (1,), minval=-jp.pi, maxval=jp.pi)
-    yaw_quat = math.axis_angle_to_quat(jp.array([0, 0, 1]), yaw)
-    qpos = qpos.at[3:7].set(math.quat_mul(qpos[3:7], yaw_quat))
+      rng, yaw_rng = jax.random.split(rng)
+      yaw = jax.random.uniform(
+          yaw_rng,
+          (1,),
+          minval=self._reset_yaw_range[0],
+          maxval=self._reset_yaw_range[1],
+      )
+      yaw_quat = math.axis_angle_to_quat(jp.array([0, 0, 1]), yaw)
+      qpos = qpos.at[3:7].set(math.quat_mul(qpos[3:7], yaw_quat))
 
-    rng, velocity_rng = jax.random.split(rng)
-    base_velocity = jax.random.uniform(
-        velocity_rng, (6,), minval=-0.5, maxval=0.5
-    )
-    qvel = qvel.at[0:6].set(base_velocity)
+      rng, velocity_rng = jax.random.split(rng)
+      base_velocity = jax.random.uniform(
+          velocity_rng,
+          (6,),
+          minval=self._reset_base_velocity_range[0],
+          maxval=self._reset_base_velocity_range[1],
+      )
+      qvel = qvel.at[0:6].set(base_velocity)
 
     if self._with_arm:
       qpos = qpos.at[self._arm_qpos_ids].set(self._arm_home)

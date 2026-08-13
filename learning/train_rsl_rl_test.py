@@ -11,10 +11,25 @@ from learning import rsl_rl_config_utils
 class ConfigOverridesTest(absltest.TestCase):
 
   def test_trainer_forwards_effective_action_repeat(self) -> None:
-    trainer_source = Path(__file__).with_name("train_rsl_rl.py").read_text(
-        encoding="utf-8"
+    trainer_source = (
+        Path(__file__).with_name("train_rsl_rl.py").read_text(encoding="utf-8")
     )
     self.assertIn("env_cfg.action_repeat,", trainer_source)
+
+  def test_trainer_forwards_effective_config_to_randomizer(self) -> None:
+    trainer_source = (
+        Path(__file__).with_name("train_rsl_rl.py").read_text(encoding="utf-8")
+    )
+    self.assertIn(
+        "registry.get_domain_randomizer(_ENV_NAME.value, config=env_cfg)",
+        trainer_source,
+    )
+
+  def test_jax_trainer_forwards_effective_config_to_randomizer(self) -> None:
+    trainer_source = Path(__file__).with_name("train_jax_ppo.py").read_text(
+        encoding="utf-8"
+    )
+    self.assertIn("_ENV_NAME.value, config=env_cfg", trainer_source)
 
   def test_parse_config_overrides_accepts_flattened_object(self) -> None:
     overrides = rsl_rl_config_utils.parse_config_overrides(

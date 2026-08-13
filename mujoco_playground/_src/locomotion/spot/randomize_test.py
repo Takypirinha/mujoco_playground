@@ -53,7 +53,7 @@ class SpotRandomizeTest(parameterized.TestCase):
   ) -> None:
     env = locomotion.load(env_name, config_overrides={"impl": "jax"})
     randomizer = locomotion.get_domain_randomizer(env_name)
-    self.assertIs(randomizer, randomize.domain_randomize)
+    self.assertIsNotNone(randomizer)
 
     keys = jax.random.split(jax.random.PRNGKey(0), 8)
     randomized, _ = randomizer(env.mjx_model, keys)
@@ -155,6 +155,77 @@ class SpotRandomizeTest(parameterized.TestCase):
               randomized.dof_armature[:, randomize.LEG_DOF_SLICE.stop :].shape,
           ),
       )
+
+  def test_randomizer_can_be_disabled(self) -> None:
+    config = locomotion.get_default_config("SpotArmFlatTerrainJoystick")
+    config.domain_randomization_config.enabled = False
+    self.assertIsNone(
+        locomotion.get_domain_randomizer(
+            "SpotArmFlatTerrainJoystick", config=config
+        )
+    )
+
+  def test_randomizer_uses_custom_ranges(self) -> None:
+    env = locomotion.load(
+        "SpotArmFlatTerrainJoystick", config_overrides={"impl": "jax"}
+    )
+    config = randomize.default_config()
+    config.floor_friction_range = [0.55, 0.55]
+    config.leg_frictionloss_scale_range = [1.0, 1.0]
+    config.leg_armature_scale_range = [1.0, 1.0]
+    config.torso_com_offset_range = [0.01, 0.01]
+    config.body_mass_scale_range = [1.0, 1.0]
+    config.torso_mass_delta_range = [0.2, 0.2]
+    config.leg_qpos_offset_range = [-0.02, -0.02]
+    keys = jax.random.split(jax.random.PRNGKey(4), 2)
+
+    randomized, _ = randomize.domain_randomize(
+        env.mjx_model, keys, config=config
+    )
+
+    np.testing.assert_allclose(
+        randomized.geom_friction[:, randomize.FLOOR_GEOM_ID, 0], 0.55
+    )
+    expected_ipos = (
+        np.asarray(env.mjx_model.body_ipos[randomize.TORSO_BODY_ID]) + 0.01
+    )
+    np.testing.assert_allclose(
+        randomized.body_ipos[:, randomize.TORSO_BODY_ID],
+        np.broadcast_to(expected_ipos, (len(keys), 3)),
+    )
+    expected_mass = np.full(
+        len(keys),
+        float(env.mjx_model.body_mass[randomize.TORSO_BODY_ID]) + 0.2,
+    )
+    np.testing.assert_allclose(
+        randomized.body_mass[:, randomize.TORSO_BODY_ID], expected_mass
+    )
+    expected_qpos0 = (
+        np.asarray(env.mjx_model.qpos0[randomize.LEG_QPOS_SLICE]) - 0.02
+    )
+    np.testing.assert_allclose(
+        randomized.qpos0[:, randomize.LEG_QPOS_SLICE],
+        np.broadcast_to(expected_qpos0, (len(keys), randomize.NUM_LEG_JOINTS)),
+    )
+
+  def test_randomizer_rejects_invalid_config(self) -> None:
+    env = locomotion.load(
+        "SpotArmFlatTerrainJoystick", config_overrides={"impl": "jax"}
+    )
+    keys = jax.random.split(jax.random.PRNGKey(5), 2)
+    cases = (
+        ("floor_friction_range", [-0.1, 0.5]),
+        ("leg_frictionloss_scale_range", [0.0, 1.0]),
+        ("leg_armature_scale_range", [1.1, 1.0]),
+        ("torso_com_offset_range", [0.0, float("nan")]),
+        ("body_mass_scale_range", [0.9]),
+        ("torso_mass_delta_range", [-100.0, -100.0]),
+    )
+    for name, values in cases:
+      with self.subTest(name=name), self.assertRaises(ValueError):
+        config = randomize.default_config()
+        config[name] = values
+        randomize.domain_randomize(env.mjx_model, keys, config=config)
 
 
 if __name__ == "__main__":

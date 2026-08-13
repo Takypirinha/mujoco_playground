@@ -144,6 +144,51 @@ class SpotArmJoystickTest(absltest.TestCase):
     np.testing.assert_allclose(state.info["last_last_act"], 0.0)
     np.testing.assert_allclose(state.info["qpos_error_history"], 0.0)
 
+  def test_reset_can_be_disabled(self) -> None:
+    env = locomotion.load(
+        "SpotArmFlatTerrainJoystick",
+        config_overrides={"impl": "jax", "reset_config.enabled": False},
+    )
+    reset = jax.jit(env.reset)
+    first = reset(jax.random.PRNGKey(1))
+    second = reset(jax.random.PRNGKey(2))
+
+    np.testing.assert_allclose(first.data.qpos, env._init_q)
+    np.testing.assert_allclose(second.data.qpos, env._init_q)
+    np.testing.assert_allclose(first.data.qvel, 0.0)
+    np.testing.assert_allclose(second.data.qvel, 0.0)
+
+  def test_reset_uses_custom_ranges(self) -> None:
+    env = locomotion.load(
+        "SpotArmFlatTerrainJoystick",
+        config_overrides={
+            "impl": "jax",
+            "reset_config.xy_range": [0.1, 0.2],
+            "reset_config.yaw_range": [0.0, 0.0],
+            "reset_config.base_velocity_range": [-0.2, -0.1],
+        },
+    )
+    state = jax.jit(env.reset)(jax.random.PRNGKey(3))
+    dxy = np.asarray(state.data.qpos[:2] - env._init_q[:2])
+
+    self.assertTrue(np.all(dxy >= 0.1))
+    self.assertTrue(np.all(dxy <= 0.2))
+    np.testing.assert_allclose(state.data.qpos[3:7], env._init_q[3:7])
+    self.assertTrue(np.all(np.asarray(state.data.qvel[:6]) >= -0.2))
+    self.assertTrue(np.all(np.asarray(state.data.qvel[:6]) <= -0.1))
+
+  def test_reset_rejects_invalid_ranges(self) -> None:
+    for overrides in (
+        {"reset_config.xy_range": [0.5, -0.5]},
+        {"reset_config.yaw_range": [0.0, float("inf")]},
+        {"reset_config.base_velocity_range": [0.0]},
+    ):
+      with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+        locomotion.load(
+            "SpotArmFlatTerrainJoystick",
+            config_overrides={"impl": "jax", **overrides},
+        )
+
 
 if __name__ == "__main__":
   absltest.main()
