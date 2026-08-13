@@ -39,6 +39,7 @@ def default_config() -> config_dict.ConfigDict:
       action_repeat=1,
       action_scale=0.3,
       history_len=3,
+      soft_joint_pos_limit_factor=0.95,
       obs_noise=config_dict.create(
           scales=config_dict.create(
               joint_pos=0.05,
@@ -57,6 +58,7 @@ def default_config() -> config_dict.ConfigDict:
               termination=-1.0,
               posture=0.5,
               stand_still=-1.0,
+              dof_pos_limits=-1.0,
               torques=-0.0002,
               action_rate=-0.01,
               energy=-0.001,
@@ -111,14 +113,11 @@ class Joystick(spot_base.SpotEnv):
   def _post_init(self) -> None:
     self._init_q = jp.array(self._mj_model.keyframe("home").qpos)
     self._default_ctrl = jp.array(self._mj_model.keyframe("home").ctrl)
-    leg_qpos_ids = np.array([
-        self._mj_model.jnt_qposadr[self._mj_model.joint(name).id]
-        for name in consts.LEG_JOINTS
+    leg_joint_ids = np.array([
+        self._mj_model.joint(name).id for name in consts.LEG_JOINTS
     ])
-    leg_dof_ids = np.array([
-        self._mj_model.jnt_dofadr[self._mj_model.joint(name).id]
-        for name in consts.LEG_JOINTS
-    ])
+    leg_qpos_ids = self._mj_model.jnt_qposadr[leg_joint_ids]
+    leg_dof_ids = self._mj_model.jnt_dofadr[leg_joint_ids]
     leg_actuator_ids = np.array([
         self._mj_model.actuator(name).id for name in consts.LEG_JOINTS
     ])
@@ -128,6 +127,15 @@ class Joystick(spot_base.SpotEnv):
     self._default_pose = self._init_q[self._leg_qpos_ids]
     self._lowers = jp.array(self._mj_model.actuator_ctrlrange[leg_actuator_ids, 0])
     self._uppers = jp.array(self._mj_model.actuator_ctrlrange[leg_actuator_ids, 1])
+    joint_lowers = jp.array(self._mj_model.jnt_range[leg_joint_ids, 0])
+    joint_uppers = jp.array(self._mj_model.jnt_range[leg_joint_ids, 1])
+    limit_factor = self._config.soft_joint_pos_limit_factor
+    self._soft_lowers = self._default_pose + limit_factor * (
+        joint_lowers - self._default_pose
+    )
+    self._soft_uppers = self._default_pose + limit_factor * (
+        joint_uppers - self._default_pose
+    )
     if self._with_arm:
       arm_joint_names = [
           consts.ATTACHED_ARM_PREFIX + name for name in consts.ARM_JOINTS
@@ -471,6 +479,9 @@ class Joystick(spot_base.SpotEnv):
         "stand_still": self._cost_stand_still(
             info["command"], data.qpos[self._leg_qpos_ids]
         ),
+        "dof_pos_limits": self._cost_joint_pos_limits(
+            data.qpos[self._leg_qpos_ids]
+        ),
         "termination": self._cost_termination(done),
         "torques": self._cost_torques(
             data.actuator_force[self._leg_actuator_ids]
@@ -566,6 +577,12 @@ class Joystick(spot_base.SpotEnv):
     return jp.sum(jp.abs(joint_angles - self._default_pose)) * (
         cmd_norm < 0.01
     )
+
+  def _cost_joint_pos_limits(self, joint_angles: jax.Array) -> jax.Array:
+    """Penalize leg joints that cross their soft physical limits."""
+    below = jp.maximum(self._soft_lowers - joint_angles, 0.0)
+    above = jp.maximum(joint_angles - self._soft_uppers, 0.0)
+    return jp.sum(below + above)
 
   # Feet related rewards.
 
