@@ -1,10 +1,12 @@
 # Training SpotArm con RSL-RL su Google Colab
 
-Questa guida descrive il workflow del notebook
-[`spot_rsl_rl_colab_v2.ipynb`](spot_rsl_rl_colab_v2.ipynb), destinato al
+Questa guida descrive il workflow del notebook configurabile
+[`spot_rsl_rl_colab_v3.ipynb`](spot_rsl_rl_colab_v3.ipynb), destinato al
 training di `SpotArmFlatTerrainJoystick` e `SpotFlatTerrainJoystick` su GPU
 Colab. Il notebook e gli entry point in `learning/` sono la fonte di verità;
 la guida va aggiornata quando cambiano celle, flag o struttura delle run.
+Il precedente [`v2`](spot_rsl_rl_colab_v2.ipynb) resta disponibile come
+riferimento senza i form dedicati a reset e domain randomization.
 
 ## Prerequisiti
 
@@ -27,7 +29,8 @@ Le sezioni vanno eseguite dall'alto verso il basso:
 1. **Storage e repository:** monta Drive e definisce fork, branch e directory.
 2. **Setup runtime:** clona o aggiorna il repository, installa le dipendenze e
    verifica JAX, CUDA e la registrazione di SpotArm.
-3. **Campagna:** definisce run, checkpoint sorgente, budget e override.
+3. **Campagna:** definisce run, checkpoint sorgente e budget; i form successivi
+   espongono reward aggiuntive, reset e domain randomization con descrizioni.
 4. **Ripristino:** copia su storage locale la run richiesta. Un checkpoint
    mancante genera un errore e non avvia accidentalmente una nuova policy.
 5. **Riepilogo:** mostra commit, modalità, sorgente, GPU e override effettivi.
@@ -78,6 +81,11 @@ categoria. Ogni voce vale inizialmente `None`: questo significa che il trainer
 usa il valore del preset indicato nel commento. Soltanto le voci modificate
 vengono convertite nelle chiavi puntate accettate dalla CLI.
 
+Nel `v3`, le nuove reward e gli intervalli di randomizzazione dispongono di una
+checkbox per parametro. Il valore scritto accanto viene inoltrato soltanto se
+la relativa casella è selezionata. `ENABLE_RANDOM_RESET` ed
+`ENABLE_DOMAIN_RANDOMIZATION` controllano indipendentemente i due meccanismi.
+
 ```python
 REWARD_SCALE_OVERRIDES = {
     'tracking_lin_vel': 2.0,  # override attivo
@@ -100,6 +108,8 @@ Le categorie disponibili sono:
 | Osservazioni | rumore su giunti, giroscopio, gravità e piedi |
 | Comandi | intervalli di velocità lineare e yaw |
 | Perturbazioni | abilitazione, intensità, durata e intervallo dei kick |
+| Reset | abilitazione, posizione XY, yaw e velocità iniziali della base |
+| Domain randomization | abilitazione e intervalli di attrito, inerzia, COM, masse e posa nominale |
 | Ambiente | timestep, episodio, PD, termination, action repeat/scale, history e limite articolare soft |
 | Ambiente avanzato | `naconmax` e `njmax` |
 | Policy | rumore iniziale, layer actor/critic e attivazione |
@@ -131,6 +141,11 @@ Queste metriche sono inoltrate a TensorBoard e rappresentano il contributo
 dopo l'applicazione del peso. Il preset usa inoltre reset casuali di posizione,
 yaw e velocità della base; il trainer applica automaticamente il domain
 randomizer registrato per Spot e SpotArm.
+
+Gli intervalli devono contenere due numeri finiti con minimo non maggiore del
+massimo. Attriti e fattori di scala non possono diventare negativi o nulli; la
+configurazione viene inoltre rifiutata se potrebbe produrre una massa del torso
+non positiva.
 
 `IMPL` seleziona esplicitamente `jax` o `warp` sia per training sia per
 evaluation. `SEED`, `MAX_ITERATIONS` e `SAVE_INTERVAL` restano campi dedicati.

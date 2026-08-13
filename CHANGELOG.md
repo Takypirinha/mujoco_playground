@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Added a Spot/SpotArm Colab v3 with individually gated reward, reset, and
+  dynamics-randomization forms, plus configurable validated ranges shared by
+  RSL-RL and JAX PPO.
 - Revised Spot and SpotArm locomotion with an always-active nominal-pose
   reward, stand-still and soft joint-limit costs, randomized resets, and a
   registered dynamics randomizer while preserving policy I/O dimensions.
